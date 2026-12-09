@@ -1,6 +1,6 @@
 # IELTS Studio — Academic Practice & Mock Exam Simulator
 
-**Live Website:** [https://pushtikakadiya01.github.io/ILTES-STUDIO/](https://www.google.com/search?q=https://pushtikakadiya01.github.io/ILTES-STUDIO/)
+**Live Website:** (https://pushtikakadiya01.github.io/ieltsquill/)
 
 **IELTS Studio** is an interactive, browser-based IELTS Academic preparation platform built for **Mobile, Mac, and Windows**. It simulates the real 4-module IELTS exam (**Listening, Reading, Writing, and Speaking**) with strict non-repeating question pools, official IELTS band score calculation, and phase-wise diagnostic feedback.
 
