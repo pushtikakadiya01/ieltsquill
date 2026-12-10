@@ -13,6 +13,8 @@
 html {
   -webkit-text-size-adjust: 100%;
   scroll-behavior: smooth;
+  overflow-x: clip;
+  max-width: 100%;
 }
 
 body {
@@ -26,7 +28,8 @@ body {
   background-attachment: fixed;
   color: var(--text-main);
   margin: 0;
-  overflow-x: hidden;
+  overflow-x: clip;
+  max-width: 100%;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -165,4 +168,8 @@ body {
 @media print {
   header, footer, .no-print, #splash-overlay, #mobile-phase-dock, #profile-popover { display: none !important; }
   body { background: #ffffff !important; }
+}
+
+@media (max-width: 768px) {
+  body { background-attachment: scroll; }
 }

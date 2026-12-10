@@ -252,7 +252,10 @@
   }
 
   // ==================== NAVIGATION & VIEWS ====================
-  function switchView(viewId) {
+  let currentViewId = "view-auth";
+
+  function switchView(viewId, fromPopState = false) {
+    currentViewId = viewId;
     ["view-auth", "view-home", "view-listening", "view-reading", "view-writing", "view-speaking", "view-report"].forEach((id) => {
       const el = $(id);
       if (el) el.classList.add("hidden");
@@ -264,14 +267,44 @@
       void target.offsetWidth;
       target.classList.add("view-animate");
     }
+    if (!fromPopState && window.history && window.history.pushState) {
+      try {
+        const hash = "#" + viewId.replace("view-", "");
+        if (viewId === "view-home" || viewId === "view-auth") {
+          window.history.replaceState({ view: viewId }, "", hash);
+        } else {
+          window.history.pushState({ view: viewId }, "", hash);
+        }
+      } catch (e) {}
+    }
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
+
+  window.addEventListener("popstate", () => {
+    if (!state.user) return;
+    if ($("score-modal") && !$("score-modal").classList.contains("hidden")) { $("score-modal").classList.add("hidden"); try { if (window.history && window.history.pushState) window.history.pushState({ view: "view-home" }, "", "#home"); } catch (e) {} return; }
+    if ($("score-modal") && !$("score-modal").classList.contains("hidden")) { closeScoreModal(); try { if (window.history && window.history.pushState) window.history.pushState({ view: "view-home" }, "", "#home"); } catch (e) {} return; }
+    if (state.mode !== "home" && state.mode !== "auth") {
+      clearInterval(state.timerInterval);
+      stopAudio();
+      stopRecording();
+      state.mode = "home";
+      updateHeaderUI();
+      switchView("view-home", true);
+      renderDashboard();
+      try { if (window.history && window.history.pushState) window.history.pushState({ view: "view-home" }, "", "#home"); } catch (e) {}
+      showToast("Returned to Dashboard", "info");
+    } else if (currentViewId === "view-home") {
+      try { if (window.history && window.history.pushState) window.history.pushState({ view: "view-home" }, "", "#home"); } catch (e) {}
+    }
+  });
 
   function updateHeaderUI() {
     if (!state.user) return;
     const firstName = state.user.name.split(" ")[0] || "Student";
     const initial = firstName.charAt(0).toUpperCase();
     $("header-user-name").textContent = firstName;
+    if ($("dash-user-name")) $("dash-user-name").textContent = state.user.name || firstName;
     if ($("header-target-band")) $("header-target-band").textContent = state.user.targetBand || "7.5";
     if ($("header-avatar")) $("header-avatar").textContent = initial;
     if ($("popover-avatar")) $("popover-avatar").textContent = initial;
@@ -283,8 +316,16 @@
 
     const inSession = state.mode === "mock" || state.mode === "practice";
     const stepper = $("phase-stepper");
-    stepper.classList.toggle("hidden", !inSession);
+    stepper.classList.add("hidden");
     stepper.classList.toggle("md:flex", inSession);
+    if ($("header-brand-sub")) {
+      $("header-brand-sub").classList.toggle("hidden", inSession);
+      $("header-brand-sub").classList.toggle("sm:block", inSession);
+    }
+    if ($("btn-logout")) {
+      $("btn-logout").classList.toggle("hidden", state.mode !== "home");
+      $("btn-logout").classList.toggle("sm:inline-flex", state.mode !== "home");
+    }
 
     // Mobile bottom dock synced with active session!
     $("mobile-phase-dock").classList.toggle("hidden", !inSession);
@@ -330,7 +371,7 @@
 
     if (phase === "listening") renderListening();
     if (phase === "reading") renderReading();
-    if (phase === "writing") renderWriting();
+    if (phase === "writing") { state.writingTaskNum = 1; renderWriting(); }
     if (phase === "speaking") renderSpeaking();
   }
 
@@ -392,6 +433,9 @@
     });
 
     const ctx = $("dash-skill-chart").getContext("2d");
+    state._lastChartArgs = [avgL, avgR, avgW, avgS, hasData];
+    const modal = $("score-modal");
+    if (modal && modal.classList.contains("hidden")) return;
     if (state.dashChartInstance) state.dashChartInstance.destroy();
     state.dashChartInstance = new Chart(ctx, {
       type: state.dashChartType,
@@ -476,7 +520,7 @@
 
     const container = $("history-list");
     if (!hasData) {
-      container.innerHTML = `<p class="text-xs text-stone-600">No mock exams completed yet. Select a timer above and click <strong>Start Mock Exam</strong> to generate your first Band Report.</p>`;
+      container.innerHTML = `<p class="text-xs text-stone-500 py-1">No mock exams completed yet. Start a Full Mock Exam to see your detailed Band Report here.</p>`;
       return;
     }
     container.innerHTML = `<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -498,21 +542,26 @@
 
   // ==================== LISTENING ====================
   function renderListening() {
-    const setObj = getPool("listening")[state.activeSet.listening];
+    const lPool = getPool("listening"); const setObj = lPool[state.activeSet.listening] || lPool[0];
     const sec = setObj.sections[state.listeningSecIdx];
     $("listening-set-label").textContent = setObj.setName;
     $("l-sec-label").textContent = sec.durationLabel;
     $("l-sec-title").textContent = sec.title;
     $("l-sec-context").textContent = sec.context;
 
-    document.querySelectorAll(".lsec-tab").forEach((btn) => {
-      const active = Number(btn.dataset.lsec) === state.listeningSecIdx;
-      btn.className = `lsec-tab px-3.5 py-2 rounded-xl text-xs font-semibold ${
-        active ? "bg-stone-800 text-stone-50" : "bg-amber-50/70 text-stone-700 border border-amber-200 hover:bg-amber-100"
-      }`;
-    });
+    const totalSecs = setObj.sections.length;
+    if ($("l-sec-progress")) {
+      $("l-sec-progress").textContent = `Section ${state.listeningSecIdx + 1} of ${totalSecs}`;
+    }
+    if ($("btn-next-listening-sec")) {
+      const isLast = state.listeningSecIdx >= totalSecs - 1;
+      $("btn-next-listening-sec").innerHTML = isLast
+        ? `<i data-lucide="arrow-left" class="w-3.5 h-3.5"></i> <span>Previous Section</span>`
+        : `<span>Next Section</span> <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>`;
+      if (window.lucide) window.lucide.createIcons();
+    }
 
-    $("listening-transcript-box").innerHTML = sec.scriptLines
+    $("listening-transcript-box").innerHTML = (sec.scriptLines || sec.audioScript || [])
       .map((l) => `<p><strong class="text-stone-900">${l.speaker}:</strong> ${l.text}</p>`)
       .join("");
 
@@ -582,7 +631,7 @@
     }
 
     const sec = getPool("listening")[state.activeSet.listening].sections[state.listeningSecIdx];
-    const lines = sec.scriptLines;
+    const lines = sec.scriptLines || sec.audioScript || [];
     state.isAudioPlaying = true;
     state.speechUtteranceIdx = 0;
     $("eq-visualizer").classList.add("eq-playing");
@@ -623,7 +672,7 @@
 
   // ==================== READING ====================
   function renderReading() {
-    const setObj = getPool("reading")[state.activeSet.reading];
+    const rPool = getPool("reading"); const setObj = rPool[state.activeSet.reading] || rPool[0];
     const pass = setObj.passages[state.readingPassIdx];
     $("reading-set-label").textContent = setObj.setName;
     $("r-pass-title").textContent = pass.title;
@@ -718,7 +767,7 @@
 
   // ==================== WRITING (DUAL CHARTS) ====================
   function renderWriting() {
-    const setObj = getPool("writing")[state.activeSet.writing];
+    const wPool = getPool("writing"); const setObj = wPool[state.activeSet.writing] || wPool[0];
     const taskNum = state.writingTaskNum;
     const task = taskNum === 1 ? setObj.task1 : setObj.task2;
     $("writing-set-label").textContent = setObj.setName;
@@ -753,6 +802,7 @@
     if (isCharts) {
       $("w-chart-a-title").textContent = task.chartA.title;
       $("w-chart-b-title").textContent = task.chartB.title;
+      setTimeout(() => {
 
       const ctxA = $("writing-task1-chart-a").getContext("2d");
       if (state.writingChartA) state.writingChartA.destroy();
@@ -777,11 +827,12 @@
           plugins: { legend: { position: "bottom", labels: { boxWidth: 10, font: { size: 10 } } } }
         }
       });
+      }, 40);
     }
   }
 
   function updateWritingWordCount() {
-    const setObj = getPool("writing")[state.activeSet.writing];
+    const wPool = getPool("writing"); const setObj = wPool[state.activeSet.writing] || wPool[0];
     const task = state.writingTaskNum === 1 ? setObj.task1 : setObj.task2;
     const wc = countWords($("w-editor").value);
     const badge = $("w-word-count");
@@ -793,7 +844,7 @@
 
   // ==================== SPEAKING ====================
   function renderSpeaking() {
-    const setObj = getPool("speaking")[state.activeSet.speaking];
+    const sPool = getPool("speaking"); const setObj = sPool[state.activeSet.speaking] || sPool[0];
     const part = setObj.parts[state.speakingPartIdx];
     $("speaking-set-label").textContent = setObj.setName;
 
@@ -916,7 +967,7 @@
   }
 
   function evaluateWriting() {
-    const setObj = getPool("writing")[state.activeSet.writing];
+    const wPool = getPool("writing"); const setObj = wPool[state.activeSet.writing] || wPool[0];
     const linkers = ["however", "moreover", "furthermore", "consequently", "therefore", "although", "whereas", "in contrast", "on the other hand", "overall", "additionally", "for instance"];
     const tasks = [
       { num: 1, cfg: setObj.task1, text: state.writingText[1] || "" },
@@ -971,7 +1022,7 @@
   }
 
   function evaluateSpeaking() {
-    const setObj = getPool("speaking")[state.activeSet.speaking];
+    const sPool = getPool("speaking"); const setObj = sPool[state.activeSet.speaking] || sPool[0];
     const fillers = ["um", "uh", "like", "you know", "basically", "actually"];
     const parts = setObj.parts;
     const details = [];
@@ -1486,6 +1537,7 @@
     });
     $("btn-switch-writing-set").addEventListener("click", () => {
       state.writingText = { 1: "", 2: "" };
+      state.writingTaskNum = 1;
       markSetSeen("writing", state.activeSet.writing);
       renderWriting();
       showToast(`Loaded unseen: ${getPool("writing")[state.activeSet.writing].setName}`, "info");
@@ -1499,13 +1551,15 @@
       showToast(`Loaded unseen: ${getPool("speaking")[state.activeSet.speaking].setName}`, "info");
     });
 
-    document.querySelectorAll(".lsec-tab").forEach((btn) => {
-      btn.addEventListener("click", () => {
+    if ($("btn-next-listening-sec")) {
+      $("btn-next-listening-sec").addEventListener("click", () => {
         stopAudio();
-        state.listeningSecIdx = Number(btn.dataset.lsec);
+        const totalSecs = getPool("listening")[state.activeSet.listening].sections.length;
+        state.listeningSecIdx = (state.listeningSecIdx + 1) % totalSecs;
         renderListening();
+        window.scrollTo({ top: 0, behavior: "smooth" });
       });
-    });
+    }
     $("btn-audio-play").addEventListener("click", playListeningAudio);
     $("btn-audio-stop").addEventListener("click", stopAudio);
     $("btn-toggle-transcript").addEventListener("click", () => {
@@ -1610,6 +1664,59 @@
         renderReportMistakes();
       });
     });
+
+
+    function openScoreModal(scrollToHistory = false) {
+      const modal = $("score-modal");
+      if (!modal) return;
+      if (!state.dashChartType) state.dashChartType = "doughnut";
+      modal.classList.remove("hidden");
+      renderDashboard();
+      setTimeout(() => {
+        if (state._lastChartArgs) {
+          renderDashboardChart(...state._lastChartArgs);
+          if (state.dashChartInstance) state.dashChartInstance.resize();
+        }
+        if (scrollToHistory && $("history-card")) {
+          $("history-card").scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }, 60);
+    }
+
+    function closeScoreModal() {
+      const modal = $("score-modal");
+      if (modal) modal.classList.add("hidden");
+    }
+
+    if ($("btn-open-score-modal")) $("btn-open-score-modal").addEventListener("click", () => openScoreModal(false));
+    if ($("btn-open-reports-modal")) $("btn-open-reports-modal").addEventListener("click", () => openScoreModal(true));
+    if ($("btn-close-score-modal")) $("btn-close-score-modal").addEventListener("click", closeScoreModal);
+    if ($("score-modal")) {
+      $("score-modal").addEventListener("click", (e) => {
+        if (e.target === $("score-modal")) closeScoreModal();
+      });
+    }
+
+    function setMobileReadingTab(tab) {
+      const pPane = $("r-passage-pane");
+      const qPane = $("r-questions-pane");
+      const pBtn = $("r-mob-tab-passage");
+      const qBtn = $("r-mob-tab-questions");
+      if (!pPane || !qPane || !pBtn || !qBtn) return;
+      pPane.classList.remove("hidden");
+      qPane.classList.remove("hidden");
+      if (tab === "questions") {
+        qBtn.className = "py-2 rounded-xl text-xs font-bold bg-stone-800 text-stone-50 shadow-sm transition-all";
+        pBtn.className = "py-2 rounded-xl text-xs font-bold text-emerald-950 hover:bg-emerald-200/60 transition-all";
+        qPane.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else {
+        pBtn.className = "py-2 rounded-xl text-xs font-bold bg-stone-800 text-stone-50 shadow-sm transition-all";
+        qBtn.className = "py-2 rounded-xl text-xs font-bold text-emerald-950 hover:bg-emerald-200/60 transition-all";
+        pPane.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
+    if ($("r-mob-tab-passage")) $("r-mob-tab-passage").addEventListener("click", () => setMobileReadingTab("passage"));
+    if ($("r-mob-tab-questions")) $("r-mob-tab-questions").addEventListener("click", () => setMobileReadingTab("questions"));
 
     $("btn-clear-history").addEventListener("click", () => {
       if (state.user) {
